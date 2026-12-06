@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="WorkDotOut">
+  <meta name="format-detection" content="telephone=no">
+  <title>WorkDotOut</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Ícones (traço 2px, grade 24px) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-today" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/><rect x="8" y="13" width="3.5" height="3.5" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-diet" viewBox="0 0 24 24"><path d="M6 3v5a3 3 0 0 0 6 0V3"/><path d="M9 3v18"/><path d="M18 21V3c-2 1.5-3 4.5-3 8h3"/></symbol>
+    <symbol id="i-workout" viewBox="0 0 24 24"><path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c.6 3 4.5 5 4.5 9.5a4.5 4.5 0 0 1-9 0c0-2.2 1-3.8 2.2-5 .2 1.6 1 2.7 2.1 3.2-.3-2.6-.4-5 .2-7.7z"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 10A7.5 7.5 0 0 0 6 6.6L4.5 8"/><path d="M4.5 4v4h4"/><path d="M4.5 14A7.5 7.5 0 0 0 18 17.4l1.5-1.4"/><path d="M19.5 20v-4h-4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M9 8l-4 4 4 4"/><path d="M5 12h10"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6M9.5 13.5 12 11l2.5 2.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <h1 id="title">Hoje</h1>
+    <span id="sync-dot" class="sync-dot" role="img" aria-label="Sincronização"></span>
+  </header>
+
+  <main>
+    <!-- HOJE -->
+    <section id="tab-hoje" class="tab" aria-labelledby="nav-hoje">
+      <div id="hoje-content"></div>
+    </section>
+
+    <!-- DIETA -->
+    <section id="tab-dieta" class="tab" aria-labelledby="nav-dieta" hidden>
+      <div id="dieta-content"></div>
+    </section>
+
+    <!-- TREINO -->
+    <section id="tab-treino" class="tab" aria-labelledby="nav-treino" hidden>
+      <div id="treino-stats"></div>
+      <div id="treino-content"></div>
+      <div id="treino-cal"></div>
+    </section>
+
+    <!-- CONFIG -->
+    <section id="tab-config" class="tab" aria-labelledby="nav-config" hidden>
+      <div class="card" id="card-conta"></div>
+
+      <div class="card">
+        <h2>Meta semanal</h2>
+        <p class="card-sub">Quantos dias por semana você quer treinar.</p>
+        <div class="stepper">
+          <button type="button" class="step" data-goal="-1" aria-label="Diminuir meta"><svg class="ic"><use href="#i-minus"/></svg></button>
+          <output id="goal-value" aria-live="polite">4</output>
+          <button type="button" class="step" data-goal="1" aria-label="Aumentar meta"><svg class="ic"><use href="#i-plus"/></svg></button>
+        </div>
+        <p class="stepper-cap">treinos por semana</p>
+      </div>
+
+      <div class="card">
+        <h2>Plano de dieta</h2>
+        <p class="card-sub">Colunas: refeicao, alimento, quantidade_g, kcal, proteina_g, carbo_g, gordura_g, fibra_g</p>
+        <p id="status-diet" class="status">Nenhum plano importado.</p>
+        <label class="btn btn-primary">
+          <svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>
+          Importar CSV de dieta
+          <input type="file" id="file-diet" accept=".csv,text/csv,text/plain" hidden>
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>Plano de treino</h2>
+        <p class="card-sub">Colunas: dia (A a D), exercicio, series, repeticoes, descanso_s, observacao</p>
+        <p id="status-workout" class="status">Nenhum plano importado.</p>
+        <label class="btn btn-primary">
+          <svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>
+          Importar CSV de treino
+          <input type="file" id="file-workout" accept=".csv,text/csv,text/plain" hidden>
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>Resumo e backup</h2>
+        <p class="card-sub">O backup restaura os planos e a meta, e junta o histórico ao que já existe.</p>
+        <button type="button" class="btn btn-primary" id="btn-resumo">
+          <svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>
+          Copiar resumo da semana
+        </button>
+        <textarea id="resumo-text" class="resumo" readonly hidden aria-label="Resumo da semana"></textarea>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="btn-export">
+            <svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>
+            Exportar
+          </button>
+          <label class="btn btn-secondary">
+            <svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg>
+            Importar
+            <input type="file" id="file-backup" accept=".json,application/json" hidden>
+          </label>
+        </div>
+      </div>
+
+      <p class="foot-note">CSV com separador vírgula ou ponto e vírgula, decimal com vírgula ou ponto.<br>
+        Cada importação substitui o plano; o histórico continua.</p>
+    </section>
+  </main>
+
+  <!-- Adicionar extra -->
+  <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-panel">
+      <div class="sheet-head">
+        <h2 id="sheet-title">Adicionar extra</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="segmented two" role="tablist">
+        <button type="button" data-mode="busca" class="active">Buscar alimento</button>
+        <button type="button" data-mode="manual">Digitar valores</button>
+      </div>
+
+      <div id="mode-busca">
+        <div class="search">
+          <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+          <input type="search" id="busca" class="input" placeholder="Ex.: pão de queijo" aria-label="Buscar alimento" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        </div>
+        <ul id="busca-results" class="results"></ul>
+        <div id="busca-sel" class="sel-card" hidden>
+          <p class="sel-name" id="sel-name"></p>
+          <label class="field">Quantidade (g)
+            <input type="text" inputmode="decimal" id="sel-qty" class="input" value="100">
+          </label>
+          <p class="item-sub" id="sel-preview"></p>
+          <button type="button" class="btn btn-primary" id="btn-add-busca">Adicionar</button>
+        </div>
+      </div>
+
+      <form id="mode-manual" hidden autocomplete="off">
+        <label class="field">Descrição
+          <input type="text" id="m-food" class="input" placeholder="Ex.: Brigadeiro">
+        </label>
+        <div class="grid2">
+          <label class="field">kcal (obrigatório)<input type="text" inputmode="decimal" id="m-kcal" class="input" required></label>
+          <label class="field">Quantidade (g)<input type="text" inputmode="decimal" id="m-qty" class="input"></label>
+          <label class="field">Proteína (g)<input type="text" inputmode="decimal" id="m-p" class="input"></label>
+          <label class="field">Carboidrato (g)<input type="text" inputmode="decimal" id="m-c" class="input"></label>
+          <label class="field">Gordura (g)<input type="text" inputmode="decimal" id="m-g" class="input"></label>
+          <label class="field">Fibra (g)<input type="text" inputmode="decimal" id="m-f" class="input"></label>
+        </div>
+        <button type="submit" class="btn btn-primary">Adicionar</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Login -->
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="login-box" autocomplete="on">
+      <img src="icons/icon-192.png" alt="" width="72" height="72" class="login-logo">
+      <h1>WorkDotOut</h1>
+      <p class="muted" id="login-msg">Entre com sua conta.</p>
+      <label class="field">E-mail
+        <input type="email" id="login-email" class="input" autocomplete="username" autocapitalize="off" required>
+      </label>
+      <label class="field">Senha
+        <input type="password" id="login-pass" class="input" autocomplete="current-password" required>
+      </label>
+      <p id="login-err" class="err" role="alert"></p>
+      <button type="submit" class="btn btn-primary" id="login-btn">Entrar</button>
+      <button type="button" class="btn btn-secondary" id="login-skip" hidden>Continuar offline</button>
+    </form>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <nav class="tabbar" aria-label="Navegação">
+    <button type="button" id="nav-hoje" data-tab="hoje">
+      <svg class="ic" aria-hidden="true"><use href="#i-today"/></svg>
+      <span>Hoje</span>
+    </button>
+    <button type="button" id="nav-dieta" data-tab="dieta">
+      <svg class="ic" aria-hidden="true"><use href="#i-diet"/></svg>
+      <span>Dieta</span>
+    </button>
+    <button type="button" id="nav-treino" data-tab="treino">
+      <svg class="ic" aria-hidden="true"><use href="#i-workout"/></svg>
+      <span>Treino</span>
+    </button>
+    <button type="button" id="nav-config" data-tab="config">
+      <svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>
+      <span>Config</span>
+    </button>
+  </nav>
+
+  <script src="csv.js"></script>
+  <script src="storage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

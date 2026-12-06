@@ -1,0 +1,6 @@
+# Dados pessoais: planos e backups não vão para o repositório
+*.csv
+workdotout-backup-*.json
+
+# Capturas de teste (não precisam ir para o site)
+screenshots/
