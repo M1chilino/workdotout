@@ -14,11 +14,12 @@ const Storage = (() => {
   const SUPABASE_KEY = 'sb_publishable_YqgUORN7oXxYUXqqIM0KDg_ra_aEeU1'; // chave pública (RLS protege os dados)
 
   const DB_NAME = 'workdotout';
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   const DI = 'diet_items', WI = 'workout_items', DL = 'diet_log', WS = 'workout_sets', WD = 'workout_days';
   const OC = 'diet_option_choice'; // opção escolhida por data + refeição (sem registro = '1')
+  const SP = 'supplements', SL = 'supplement_log'; // log: linha existe = tomado no dia
   const KV = 'kv', OUTBOX = 'outbox';
-  const DATA_TABLES = [DI, WI, DL, WS, WD, OC];
+  const DATA_TABLES = [DI, WI, DL, WS, WD, OC, SP, SL];
   const ALL_STORES = [...DATA_TABLES, KV, OUTBOX];
 
   // Colunas enviadas ao servidor, por tabela (todas as linhas de um lote precisam ter as mesmas chaves)
@@ -29,6 +30,8 @@ const Storage = (() => {
     workout_sets: ['id', 'log_date', 'day', 'exercise', 'set_number', 'reps_done', 'load_kg', 'done', 'updated_at'],
     workout_days: ['id', 'log_date', 'day', 'finished_at', 'updated_at'],
     diet_option_choice: ['id', 'log_date', 'meal', 'opcao', 'updated_at'],
+    supplements: ['id', 'name', 'dose', 'time_of_day', 'notes', 'sort', 'updated_at'],
+    supplement_log: ['id', 'log_date', 'supplement_id', 'name', 'updated_at'],
     settings: ['weekly_goal', 'updated_at'],
   };
   const ON_CONFLICT = {
@@ -38,6 +41,8 @@ const Storage = (() => {
     workout_sets: 'user_id,log_date,exercise,set_number',
     workout_days: 'user_id,log_date,day',
     diet_option_choice: 'user_id,log_date,meal',
+    supplements: 'id',
+    supplement_log: 'user_id,log_date,supplement_id',
     settings: 'user_id',
   };
   const DEFAULT_SETTINGS = { weekly_goal: 4 };
@@ -86,6 +91,8 @@ const Storage = (() => {
         mk(WS, { keyPath: 'id' }, [['log_date', 'log_date'], ['k', ['log_date', 'exercise', 'set_number']]]);
         mk(WD, { keyPath: 'id' }, [['log_date', 'log_date']]);
         mk(OC, { keyPath: 'id' }, [['log_date', 'log_date'], ['k', ['log_date', 'meal']]]);
+        mk(SP, { keyPath: 'id' });
+        mk(SL, { keyPath: 'id' }, [['log_date', 'log_date'], ['k', ['log_date', 'supplement_id']]]);
         mk(KV, { keyPath: 'k' });
         mk(OUTBOX, { keyPath: 'seq', autoIncrement: true });
 
@@ -141,7 +148,8 @@ const Storage = (() => {
   const bySort = (a, b) => (a.sort ?? 0) - (b.sort ?? 0);
 
   /* ---------------- Planos ---------------- */
-  const planTable = kind => (kind === 'diet' ? DI : WI);
+  // kind: 'diet' | 'workout' | 'supplements'
+  const planTable = kind => ({ diet: DI, workout: WI, supplements: SP }[kind]);
 
   async function getPlan(kind) {
     return (await getAll(planTable(kind))).sort(bySort);
@@ -152,7 +160,8 @@ const Storage = (() => {
   async function replacePlan(kind, items, meta) {
     const table = planTable(kind);
     const ts = nowIso();
-    const rows = items.map((r, i) => ({ ...r, id: uuid(), sort: i, updated_at: ts }));
+    // id informado (ex.: suplemento reimportado com o mesmo nome) é mantido: os checks do dia continuam valendo
+    const rows = items.map((r, i) => ({ ...r, id: r.id || uuid(), sort: i, updated_at: ts }));
     await run([table, KV, OUTBOX], 'readwrite', t => {
       const s = t.objectStore(table);
       s.clear();
@@ -285,6 +294,32 @@ const Storage = (() => {
     return saved;
   }
 
+  /* ---------------- Suplementos ---------------- */
+  const getSupplementLog = (from, to = from) =>
+    run([SL], 'readonly', t => result(t.objectStore(SL).index('log_date').getAll(IDBKeyRange.bound(from, to))));
+
+  // Marca/desmarca "tomei" (único por data + suplemento). Desmarcar apaga a linha.
+  async function setSupplementTaken(date, supplement, taken) {
+    let saved = null;
+    await run([SL, OUTBOX], 'readwrite', t => {
+      const s = t.objectStore(SL);
+      s.index('k').getAll([date, supplement.id]).onsuccess = e => {
+        const prev = e.target.result;
+        if (taken) {
+          saved = { id: prev[0] ? prev[0].id : uuid(), log_date: date, supplement_id: supplement.id,
+                    name: supplement.name, updated_at: nowIso() };
+          s.put(saved);
+          queue(t, { table: SL, op: 'upsert', rows: [pick(SL, saved)] });
+        } else {
+          prev.forEach(r => s.delete(r.id));
+          queue(t, { table: SL, op: 'delete', filter: `log_date=eq.${date}&supplement_id=eq.${supplement.id}` });
+        }
+      };
+    });
+    kick();
+    return saved;
+  }
+
   /* ---------------- Configurações ---------------- */
   async function getSettings() {
     const s = await kvGet('settings');
@@ -315,17 +350,19 @@ const Storage = (() => {
   }
 
   async function exportBackup() {
-    const [diet_items, workout_items, diet_log, workout_sets, workout_days, diet_option_choice, settings, meta_diet, meta_workout] =
+    const [diet_items, workout_items, diet_log, workout_sets, workout_days, diet_option_choice, settings, meta_diet, meta_workout,
+      supplements, supplement_log, meta_supplements] =
       await Promise.all([getAll(DI), getAll(WI), getAll(DL), getAll(WS), getAll(WD), getAll(OC), getSettings(),
-        getPlanMeta('diet'), getPlanMeta('workout')]);
+        getPlanMeta('diet'), getPlanMeta('workout'), getAll(SP), getAll(SL), getPlanMeta('supplements')]);
     const strip = m => (m ? { file: m.file, imported_at: m.imported_at } : null);
     const owner = await kvGet('owner');
     return {
       app: 'WorkDotOut', version: 1, exported_at: nowIso(), user_id: owner ? owner.user_id : null,
       settings: { weekly_goal: settings.weekly_goal },
-      plan_meta: { diet: strip(meta_diet), workout: strip(meta_workout) },
+      plan_meta: { diet: strip(meta_diet), workout: strip(meta_workout), supplements: strip(meta_supplements) },
       diet_items: diet_items.sort(bySort), workout_items: workout_items.sort(bySort),
       diet_log, workout_sets, workout_days, diet_option_choice,
+      supplements: supplements.sort(bySort), supplement_log,
     };
   }
 
@@ -340,23 +377,31 @@ const Storage = (() => {
     const di = clean(DI, data.diet_items), wi = clean(WI, data.workout_items);
     const dl = clean(DL, data.diet_log), ws = clean(WS, data.workout_sets), wd = clean(WD, data.workout_days);
     const oc = clean(OC, data.diet_option_choice); // ausente em backups antigos
+    // Suplementos: ausentes em backups antigos -> os atuais são mantidos
+    const hasSupp = Array.isArray(data.supplements);
+    const sp = clean(SP, data.supplements), sl = clean(SL, data.supplement_log);
 
     // Backup de outra conta: os ids (chave primária global no servidor) já pertencem a ela.
     // Gera ids novos e determinísticos (conta + id original): reimportar não duplica.
     const owner = await kvGet('owner');
     if (owner && data.user_id && data.user_id !== owner.user_id) {
       const map = new Map();
-      for (const r of [...di, ...wi, ...dl, ...ws, ...wd, ...oc]) map.set(r.id, await derivedId(owner.user_id, r.id));
-      for (const r of [...di, ...wi, ...dl, ...ws, ...wd, ...oc]) r.id = map.get(r.id);
+      const all = [...di, ...wi, ...dl, ...ws, ...wd, ...oc, ...sp, ...sl];
+      for (const r of all) map.set(r.id, await derivedId(owner.user_id, r.id));
+      for (const r of all) r.id = map.get(r.id);
       for (const r of dl) if (r.plan_item_id && map.has(r.plan_item_id)) r.plan_item_id = map.get(r.plan_item_id);
+      for (const r of sl) r.supplement_id = map.get(r.supplement_id) || await derivedId(owner.user_id, r.supplement_id);
     }
     if (dl.some(r => !r.log_date || !r.food) || ws.some(r => !r.log_date || !r.exercise) || wd.some(r => !r.log_date)
-        || oc.some(r => !r.log_date || !r.meal || !r.opcao)) {
+        || oc.some(r => !r.log_date || !r.meal || !r.opcao)
+        || sp.some(r => !r.name) || sl.some(r => !r.log_date || !r.supplement_id || !r.name)) {
       throw new Error('Backup com registros incompletos.');
     }
 
     // Linhas locais que colidem com a chave natural de outra linha do backup são trocadas
-    const [localWS, localWD, localOC] = await Promise.all([getAll(WS), getAll(WD), getAll(OC)]);
+    const [localWS, localWD, localOC, localSL] = await Promise.all([getAll(WS), getAll(WD), getAll(OC), getAll(SL)]);
+    const slKey = r => `${r.log_date}|${r.supplement_id}`;
+    const slKeys = new Set(sl.map(slKey));
     const wsKey = r => `${r.log_date}|${r.exercise}|${r.set_number}`;
     const wdKey = r => `${r.log_date}|${r.day}`;
     const ocKey = r => `${r.log_date}|${r.meal}`;
@@ -369,6 +414,9 @@ const Storage = (() => {
       localWS.filter(r => wsKeys.has(wsKey(r))).forEach(r => os(WS).delete(r.id));
       localWD.filter(r => wdKeys.has(wdKey(r))).forEach(r => os(WD).delete(r.id));
       localOC.filter(r => ocKeys.has(ocKey(r))).forEach(r => os(OC).delete(r.id));
+      localSL.filter(r => slKeys.has(slKey(r))).forEach(r => os(SL).delete(r.id));
+      if (hasSupp) { os(SP).clear(); sp.forEach(r => os(SP).put(r)); }
+      sl.forEach(r => os(SL).put(r));
       oc.forEach(r => os(OC).put(r));
       dl.forEach(r => os(DL).put(r));
       ws.forEach(r => os(WS).put(r));
@@ -377,12 +425,13 @@ const Storage = (() => {
       const meta = data.plan_meta || {};
       if (meta.diet) os(KV).put({ k: 'meta_diet', ...meta.diet });
       if (meta.workout) os(KV).put({ k: 'meta_workout', ...meta.workout });
+      if (hasSupp && meta.supplements) os(KV).put({ k: 'meta_supplements', ...meta.supplements });
 
       // Remove pendências obsoletas de planos/settings e enfileira a restauração
       os(OUTBOX).openCursor().onsuccess = e => {
         const c = e.target.result;
         if (c) {
-          if ([DI, WI, 'settings'].includes(c.value.table)) c.delete();
+          if ([DI, WI, 'settings', ...(hasSupp ? [SP] : [])].includes(c.value.table)) c.delete();
           c.continue();
           return;
         }
@@ -392,6 +441,8 @@ const Storage = (() => {
         chunks(ws, BATCH).forEach(rows => queue(t, { table: WS, op: 'upsert', rows }));
         chunks(wd, BATCH).forEach(rows => queue(t, { table: WD, op: 'upsert', rows }));
         chunks(oc, BATCH).forEach(rows => queue(t, { table: OC, op: 'upsert', rows }));
+        if (hasSupp) queue(t, { table: SP, op: 'replace', rows: sp });
+        chunks(sl, BATCH).forEach(rows => queue(t, { table: SL, op: 'upsert', rows }));
         if (goal > 0) {
           const s = { weekly_goal: goal, updated_at: nowIso() };
           os(KV).put({ k: 'settings', ...s });
@@ -400,7 +451,7 @@ const Storage = (() => {
       };
     });
     kick();
-    return { diet_items: di.length, workout_items: wi.length, diet_log: dl.length, workout_sets: ws.length, workout_days: wd.length, diet_option_choice: oc.length };
+    return { diet_items: di.length, workout_items: wi.length, diet_log: dl.length, workout_sets: ws.length, workout_days: wd.length, diet_option_choice: oc.length, supplements: sp.length, supplement_log: sl.length };
   }
 
   /* ---------------- Autenticação (Supabase GoTrue via REST) ---------------- */
@@ -670,7 +721,7 @@ const Storage = (() => {
         const kv = t.objectStore(KV);
         if (serverSettings) kv.put({ k: 'settings', ...serverSettings });
         // Plano veio da nuvem e não há metadados locais (ex.: aparelho novo)
-        for (const [kind, table] of [['diet', DI], ['workout', WI]]) {
+        for (const [kind, table] of [['diet', DI], ['workout', WI], ['supplements', SP]]) {
           kv.get(`meta_${kind}`).onsuccess = ev => {
             const rows = tables[table];
             if (!rows.length) { kv.delete(`meta_${kind}`); return; }
@@ -739,6 +790,8 @@ const Storage = (() => {
     getPlan, getPlanMeta, replacePlan,
     // dieta
     getDietLog, getDietLogRange, addDietLog, removeDietLog, getOptionChoices, setOptionChoice,
+    // suplementos (plano via getPlan/replacePlan('supplements'))
+    getSupplementLog, setSupplementTaken,
     // treino
     getSets, getAllSets, getSetsRange, saveSets, getWorkoutDays, markDayTrained, unmarkDay,
     // config / backup

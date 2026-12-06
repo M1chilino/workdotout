@@ -244,6 +244,7 @@ main {
 .tw-meta { font-size: var(--fs-13); color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
 .today-workout .bar { grid-column: 1 / -1; margin: 0; }
 .today-workout .btn { grid-column: 1 / -1; margin-top: 0; }
+.today-supp .bar { margin: var(--s1) 0 0; }
 .chip {
   display: inline-flex; align-items: center; gap: 3px;
   padding: 1px var(--s2) 1px 5px; border-radius: 999px;

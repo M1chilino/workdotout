@@ -10,7 +10,7 @@ Funciona offline (IndexedDB + service worker) e sincroniza com o Supabase quando
 | `index.html`, `style.css` | Telas e tema escuro |
 | `app.js` | Interface (Dieta, Treino, Config, login) |
 | `storage.js` | **Todo** acesso a dados: IndexedDB, fila de sincronização, Supabase (REST) |
-| `csv.js` | Leitura dos CSVs de dieta e treino |
+| `csv.js` | Leitura dos CSVs de dieta, treino e suplementos |
 | `alimentos.json` | ~200 alimentos (por 100 g), base TACO complementada |
 | `sw.js`, `manifest.json`, `icons/` | Instalação e modo offline |
 
@@ -47,6 +47,10 @@ continuam com os arquivos antigos.
   opção mostram botões na aba Dieta; a escolha do dia fica em `diet_option_choice` e só a opção
   escolhida entra no total do plano (sem escolha = opção 1).
 - Treino: `dia,exercicio,series,repeticoes,descanso_s,observacao` (dia = A, B, C ou D)
+- Suplementos: `suplemento,dose,horario,observacao` (`observacao` opcional; `horario` em HH:MM,
+  aceita também `8h`, `8h30`). Aparecem no fim da aba Dieta com o check "tomei" do dia, não contam
+  nas kcal. "Exportar lembretes (.ics)" gera um evento diário por suplemento com horário, com alarme
+  na hora. Tabelas `supplements` e `supplement_log` (linha existe = tomado naquele dia).
 - Separador `,` ou `;`; decimal com vírgula ou ponto. Cada importação substitui o plano; o histórico fica.
 
 ## Supabase

@@ -1,5 +1,5 @@
 'use strict';
-/* Leitura de CSV de dieta/treino. Não acessa dados: só converte texto em linhas. */
+/* Leitura de CSV de dieta/treino/suplementos. Não acessa dados: só converte texto em linhas. */
 
 // Detecta a codificação dos bytes e devolve o texto:
 // - BOM UTF-16 (Excel "Texto Unicode"): UTF-16 LE/BE;
@@ -94,7 +94,25 @@ const SCHEMAS = {
     optional: [],
     integer: ['series', 'descanso_s'],
   },
+  suplementos: {
+    cols: { suplemento: 'name', dose: 'dose', horario: 'time_of_day', observacao: 'notes' },
+    text: ['suplemento', 'dose', 'horario', 'observacao'],
+    required: ['suplemento'],
+    optional: ['observacao'],
+    integer: [],
+  },
 };
+
+// "8", "8:00", "08:00", "8h", "8h30", "08H30", "8.30" -> "08:00"/"08:30". Vazio -> null. Inválido -> undefined.
+function normalizeTime(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === '') return null;
+  const m = s.match(/^(\d{1,2})\s*(?:[:hH.]\s*(\d{2})?)?\s*(?:min)?$/);
+  if (!m) return undefined;
+  const h = Number(m[1]), min = m[2] === undefined ? 0 : Number(m[2]);
+  if (h > 23 || min > 59) return undefined;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
 
 // "2", "Opção 2", "opcao 2" -> "2"; vazio -> "1"
 function normalizeOption(raw) {
@@ -153,6 +171,13 @@ function parsePlan(tipo, text) {
         if (!['A', 'B', 'C', 'D'].includes(item.day)) errs.push(`dia "${item.day}" inválido (use A, B, C ou D)`);
       }
       if (tipo === 'treino' && item.sets === 0) errs.push('"series" deve ser maior que zero');
+      if (tipo === 'suplementos') {
+        const t = normalizeTime(item.time_of_day);
+        if (t === undefined) errs.push(`horário "${item.time_of_day}" inválido (use HH:MM, ex.: 08:00)`);
+        item.time_of_day = t ?? null;
+        item.dose = item.dose || null;
+        item.notes = item.notes || null;
+      }
       if (!errs.length) items.push(item);
     }
     if (errs.length) errors.push(`Linha ${line}: ${errs.join('; ')}`);
@@ -166,5 +191,5 @@ function parsePlan(tipo, text) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parsePlan, parseCSV, parseNumber, detectSeparator, decodeBytes, decodeWithEncoding, normalizeText };
+  module.exports = { parsePlan, normalizeTime, parseCSV, parseNumber, detectSeparator, decodeBytes, decodeWithEncoding, normalizeText };
 }

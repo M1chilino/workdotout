@@ -41,6 +41,7 @@
     week: [], pop: null, // UI: últimos 7 dias (gráfico) e item recém-tocado (animação)
     profileName: null, tab: 'hoje',
     choices: [], options: new Map(), // opção escolhida por dia/refeição (7 dias) e opções do plano por refeição
+    supplements: [], suppLog: [], // suplementos do plano e os tomados hoje (não contam nas kcal)
   };
 
   /* ---------------- opções por refeição ---------------- */
@@ -123,16 +124,18 @@
   /* ---------------- carga de dados ---------------- */
   async function loadAll() {
     state.date = Storage.today();
-    const [dietPlan, dietLog, workoutPlan, sets, allSets, days, settings, metaDiet, metaWorkout, week, profile, choices] = await Promise.all([
+    const [dietPlan, dietLog, workoutPlan, sets, allSets, days, settings, metaDiet, metaWorkout, week, profile, choices,
+      supplements, suppLog, metaSupp] = await Promise.all([
       Storage.getPlan('diet'), Storage.getDietLog(state.date), Storage.getPlan('workout'),
       Storage.getSets(state.date), Storage.getAllSets(), Storage.getWorkoutDays(),
       Storage.getSettings(), Storage.getPlanMeta('diet'), Storage.getPlanMeta('workout'),
       Storage.getDietLogRange(addDays(state.date, -6), state.date), Storage.getProfile(),
       Storage.getOptionChoices(addDays(state.date, -6), state.date),
+      Storage.getPlan('supplements'), Storage.getSupplementLog(state.date), Storage.getPlanMeta('supplements'),
     ]);
     Object.assign(state, { dietPlan, dietLog, workoutPlan, sets, allSets, days, settings,
-      meta: { diet: metaDiet, workout: metaWorkout }, week, profileName: (profile && profile.display_name) || null,
-      choices, options: mealOptions(dietPlan) });
+      meta: { diet: metaDiet, workout: metaWorkout, supplements: metaSupp }, week, profileName: (profile && profile.display_name) || null,
+      choices, options: mealOptions(dietPlan), supplements, suppLog });
     renderAll();
   }
 
@@ -185,7 +188,7 @@
   function renderDieta() {
     const el = $('#dieta-content');
     const all = state.dietPlan, log = state.dietLog;
-    if (!all.length && !log.length) { el.innerHTML = emptyState('dieta'); return; }
+    if (!all.length && !log.length) { el.innerHTML = emptyState('dieta') + supplementsCard(); return; }
 
     // Só a opção escolhida de cada refeição vale para o dia (itens e total do plano)
     const plan = planFor(state.date);
@@ -257,11 +260,55 @@
         <button type="button" class="btn btn-add" data-add-extra="${esc(meal)}">${icon('plus')}Adicionar extra</button>
       </div>`;
     }
-    el.innerHTML = html;
+    el.innerHTML = html + supplementsCard();
+  }
+
+  /* ---------- Suplementos (não entram nas kcal) ---------- */
+  const suppTaken = id => state.suppLog.some(r => r.supplement_id === id);
+  const suppCount = () => state.supplements.filter(s => suppTaken(s.id)).length;
+
+  function supplementsCard() {
+    const list = state.supplements;
+    if (!list.length) return '';
+    const pop = state.suppPop; state.suppPop = null;
+    return `<div class="card" id="supp-card">
+      <div class="group-head"><h2>Suplementos</h2>
+        <span class="kcal" id="supp-count"><strong>${suppCount()}</strong> de ${list.length} tomados</span></div>
+      ${list.map(s => {
+        const on = suppTaken(s.id);
+        const sub = [s.dose, s.notes].filter(Boolean).map(esc).join(' · ');
+        return `<button type="button" class="check-row${on ? ' checked' : ''}${on && s.id === pop ? ' pop' : ''}" data-supp="${esc(s.id)}" aria-pressed="${on}" aria-label="Tomei ${esc(s.name)}">
+          <span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+          <span class="row-body">
+            <span class="item-top"><span class="item-name">${esc(s.name)}</span>
+              <span class="item-right">${s.time_of_day ? esc(s.time_of_day) : ''}</span></span>
+            ${sub ? `<span class="item-sub">${sub}</span>` : ''}
+          </span>
+        </button>`;
+      }).join('')}
+      <button type="button" class="btn btn-add" data-export-ics>${icon('download')}Exportar lembretes (.ics)</button>
+    </div>`;
   }
 
   const busy = new Set();
   $('#dieta-content').addEventListener('click', async e => {
+    const suppBtn = e.target.closest('[data-supp]');
+    if (suppBtn) {
+      const id = suppBtn.dataset.supp, key = `supp|${id}`;
+      const supp = state.supplements.find(s => s.id === id);
+      if (!supp || busy.has(key)) return;
+      busy.add(key);
+      try {
+        const taken = !suppTaken(id);
+        const saved = await Storage.setSupplementTaken(state.date, supp, taken);
+        state.suppLog = state.suppLog.filter(r => r.supplement_id !== id).concat(saved ? [saved] : []);
+        if (taken) state.suppPop = id;
+        renderDieta();
+        renderHoje();
+      } catch (err) { console.error(err); toast('Não foi possível salvar.', 'error'); loadAll(); }
+      finally { busy.delete(key); }
+      return;
+    }
     const optBtn = e.target.closest('[data-opt]');
     if (optBtn) {
       const meal = optBtn.dataset.meal, opcao = optBtn.dataset.opt;
@@ -738,6 +785,18 @@
     </section>`;
   }
 
+  function hojeSupplements() {
+    const total = state.supplements.length;
+    if (!total) return '';
+    const done = suppCount();
+    return `<section class="card today-supp" aria-label="Suplementos de hoje">
+      <div class="group-head"><h2>Suplementos</h2>
+        <span class="kcal" id="hoje-supp"><strong>${done}</strong>/${total} tomados</span></div>
+      <div class="bar thin" aria-hidden="true"><i style="width:${(done / total) * 100}%"></i></div>
+      <button type="button" class="btn btn-secondary" data-goto="dieta">${icon('check')}${done === total ? 'Ver suplementos' : 'Marcar suplementos'}</button>
+    </section>`;
+  }
+
   function hojeTiles(series) {
     const dates = trainedDates();
     const month = state.date.slice(0, 7);
@@ -849,7 +908,7 @@
         <h2>Seu dia aparece aqui</h2>
         <p>Importe os planos de dieta e de treino. Depois é só marcar o que comeu e as séries feitas.</p>
         <button type="button" class="btn btn-primary" data-goto="config">${icon('file')}Importar planos</button>
-      </div>`;
+      </div>` + hojeSupplements();
       return;
     }
     const missing = (what, text) => `<div class="card"><h2>${what}</h2><p class="card-sub">${text}</p>
@@ -857,6 +916,7 @@
     const series = weekSeries();
     html += hasDiet ? hojeDiet() : missing('Sem plano de dieta', 'Importe o CSV de dieta para ver as calorias e os macros do dia.');
     html += hasWorkout ? hojeWorkout() : missing('Sem plano de treino', 'Importe o CSV de treino para ver o treino sugerido para hoje.');
+    html += hojeSupplements();
     html += hojeTiles(series);
     if (hasDiet || series.some(p => p.kcal !== null)) html += hojeChart(series);
     el.innerHTML = html;
@@ -911,15 +971,16 @@
    * CONFIG
    * ========================================================= */
   function renderConfig() {
-    for (const kind of ['diet', 'workout']) {
+    for (const kind of ['diet', 'workout', 'supplements']) {
       const el = $(`#status-${kind}`);
-      const plan = kind === 'diet' ? state.dietPlan : state.workoutPlan;
+      const plan = kind === 'diet' ? state.dietPlan : kind === 'workout' ? state.workoutPlan : state.supplements;
       const meta = state.meta[kind];
       if (!plan.length) { el.textContent = 'Nenhum plano importado.'; el.className = 'status'; continue; }
       const resumo = kind === 'diet'
         ? `${new Set(plan.map(i => i.meal)).size} refeições, ${plan.length} alimentos` +
           ((n => (n ? `, ${n} com opções` : ''))([...state.options.values()].filter(l => l.length > 1).length))
-        : `${new Set(plan.map(i => i.day)).size} dias, ${plan.length} exercícios`;
+        : kind === 'workout' ? `${new Set(plan.map(i => i.day)).size} dias, ${plan.length} exercícios`
+        : `${plan.length} ${plan.length === 1 ? 'suplemento' : 'suplementos'}, ${plan.filter(i => i.time_of_day).length} com horário`;
       el.innerHTML = `${icon('check')}${esc(resumo)}` +
         (meta ? `<small>${esc(meta.file || '')}, importado em ${esc(fmtDateTime.format(new Date(meta.imported_at)))}</small>` : '');
       el.className = 'status ok';
@@ -932,10 +993,18 @@
     const file = input.files && input.files[0];
     input.value = '';
     if (!file) return;
-    const label = kind === 'diet' ? 'dieta' : 'treino';
+    const label = { diet: 'dieta', workout: 'treino', supplements: 'suplementos' }[kind];
     try {
       const text = decodeBytes(await file.arrayBuffer());
       const items = parsePlan(label, text);
+      if (kind === 'supplements') {
+        // Mesmo nome = mesmo suplemento: mantém o id para os checks de hoje continuarem valendo
+        const free = [...state.supplements];
+        for (const it of items) {
+          const i = free.findIndex(s => normalizeText(s.name).trim() === normalizeText(it.name).trim());
+          if (i >= 0) { it.id = free[i].id; free.splice(i, 1); }
+        }
+      }
       await Storage.replacePlan(kind, items, { file: file.name, imported_at: Date.now() });
       if (kind === 'workout') state.dia = null;
       await loadAll();
@@ -947,6 +1016,59 @@
   }
   $('#file-diet').addEventListener('change', e => handleImport('diet', e.target));
   $('#file-workout').addEventListener('change', e => handleImport('workout', e.target));
+  $('#file-supplements').addEventListener('change', e => handleImport('supplements', e.target));
+
+  /* ---------- Lembretes (.ics) ---------- */
+  // Um evento diário recorrente por suplemento com horário, com alarme na hora.
+  // Horário "flutuante" (sem fuso): o calendário usa o horário local do aparelho.
+  function buildIcs(list) {
+    const icsEsc = v => String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+    // Dobra linhas em 75 octetos (RFC 5545), sem quebrar caracteres UTF-8
+    const fold = line => {
+      const enc = new TextEncoder();
+      if (enc.encode(line).length <= 75) return line;
+      const out = []; let cur = '', size = 0, limit = 75;
+      for (const ch of line) {
+        const n = enc.encode(ch).length;
+        if (size + n > limit) { out.push(cur); cur = ' '; size = 1; limit = 75; }
+        cur += ch; size += n;
+      }
+      out.push(cur);
+      return out.join('\r\n');
+    };
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const day = state.date.replace(/-/g, '');
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//WorkDotOut//Suplementos//PT-BR', 'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH', 'X-WR-CALNAME:Suplementos'];
+    for (const s of list) {
+      const [h, m] = s.time_of_day.split(':');
+      const title = s.dose ? `${s.name} (${s.dose})` : s.name;
+      const desc = [s.dose && `Dose: ${s.dose}`, s.notes].filter(Boolean).join('\n');
+      L.push('BEGIN:VEVENT', `UID:supl-${s.id}@workdotout`, `DTSTAMP:${stamp}`,
+        `DTSTART:${day}T${h}${m}00`, 'DURATION:PT5M', 'RRULE:FREQ=DAILY',
+        `SUMMARY:${icsEsc(title)}`);
+      if (desc) L.push(`DESCRIPTION:${icsEsc(desc)}`);
+      L.push('TRANSP:TRANSPARENT', 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(title)}`,
+        'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+    }
+    L.push('END:VCALENDAR');
+    return L.map(fold).join('\r\n') + '\r\n';
+  }
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('[data-export-ics]')) return;
+    const list = state.supplements.filter(s => s.time_of_day);
+    if (!list.length) { toast('Nenhum suplemento com horário. Preencha a coluna "horario" no CSV.', 'error', 5000); return; }
+    const blob = new Blob([buildIcs(list)], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'workdotout-suplementos.ics';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    const skipped = state.supplements.length - list.length;
+    toast(`Lembretes exportados: ${list.length}${skipped ? ` (${skipped} sem horário ficaram de fora)` : ''}. Abra o arquivo para adicionar ao calendário.`, 'ok', 5000);
+  });
 
   $$('[data-goal]').forEach(b => b.addEventListener('click', async () => {
     const n = Math.min(7, Math.max(1, state.settings.weekly_goal + Number(b.dataset.goal)));

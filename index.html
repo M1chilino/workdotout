@@ -107,6 +107,21 @@
       </div>
 
       <div class="card">
+        <h2>Suplementos</h2>
+        <p class="card-sub">Colunas: suplemento, dose, horario (HH:MM), observacao. A coluna observacao é opcional. Não contam nas calorias.</p>
+        <p id="status-supplements" class="status">Nenhum plano importado.</p>
+        <label class="btn btn-primary">
+          <svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>
+          Importar CSV de suplementos
+          <input type="file" id="file-supplements" accept=".csv,text/csv,text/plain" hidden>
+        </label>
+        <button type="button" class="btn btn-secondary" data-export-ics>
+          <svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>
+          Exportar lembretes (.ics)
+        </button>
+      </div>
+
+      <div class="card">
         <h2>Resumo e backup</h2>
         <p class="card-sub">O backup restaura os planos e a meta, e junta o histórico ao que já existe.</p>
         <button type="button" class="btn btn-primary" id="btn-resumo">
