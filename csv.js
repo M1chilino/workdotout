@@ -79,10 +79,11 @@ function parseNumber(raw) {
 // Coluna do CSV (português) -> campo interno (igual ao Supabase)
 const SCHEMAS = {
   dieta: {
-    cols: { refeicao: 'meal', alimento: 'food', quantidade_g: 'qty_g', kcal: 'kcal',
-            proteina_g: 'protein_g', carbo_g: 'carb_g', gordura_g: 'fat_g', fibra_g: 'fiber_g' },
-    text: ['refeicao', 'alimento'],
+    cols: { refeicao: 'meal', opcao: 'opcao', opcao_nome: 'opcao_nome', alimento: 'food', quantidade_g: 'qty_g',
+            kcal: 'kcal', proteina_g: 'protein_g', carbo_g: 'carb_g', gordura_g: 'fat_g', fibra_g: 'fiber_g' },
+    text: ['refeicao', 'opcao', 'opcao_nome', 'alimento'],
     required: ['refeicao', 'alimento'],
+    optional: ['opcao', 'opcao_nome'], // CSV antigo (sem opções) continua válido: opcao = '1'
     integer: [],
   },
   treino: {
@@ -90,9 +91,16 @@ const SCHEMAS = {
             descanso_s: 'rest_s', observacao: 'notes' },
     text: ['dia', 'exercicio', 'repeticoes', 'observacao'],
     required: ['dia', 'exercicio', 'series'],
+    optional: [],
     integer: ['series', 'descanso_s'],
   },
 };
+
+// "2", "Opção 2", "opcao 2" -> "2"; vazio -> "1"
+function normalizeOption(raw) {
+  const s = String(raw ?? '').trim().replace(/^op[cç][aã]o\s*/i, '').trim();
+  return s === '' ? '1' : s;
+}
 
 const MAX_ERRORS_SHOWN = 5;
 
@@ -105,8 +113,11 @@ function parsePlan(tipo, text) {
   if (rows.length === 0) throw new Error('Arquivo vazio.');
 
   const header = rows[0].fields.map(normalizeHeader);
-  const missing = columns.filter(c => !header.includes(c));
-  if (missing.length) throw new Error(`Colunas ausentes: ${missing.join(', ')}.\nEsperado: ${columns.join(sep)}`);
+  const missing = columns.filter(c => !header.includes(c) && !schema.optional.includes(c));
+  if (missing.length) {
+    const opt = schema.optional.length ? `\n(${schema.optional.join(' e ')}: opcionais)` : '';
+    throw new Error(`Colunas ausentes: ${missing.join(', ')}.\nEsperado: ${columns.join(sep)}${opt}`);
+  }
   const idx = Object.fromEntries(columns.map(c => [c, header.indexOf(c)]));
 
   const items = [], errors = [];
@@ -132,6 +143,10 @@ function parsePlan(tipo, text) {
         else if (n !== null && schema.integer.includes(col) && !Number.isInteger(n)) errs.push(`"${col}" deve ser inteiro`);
         // Dieta: vazio = 0 (quantidade vazia = null). Treino: vazio = null.
         item[key] = n === null ? (tipo === 'dieta' && col !== 'quantidade_g' ? 0 : null) : n;
+      }
+      if (tipo === 'dieta') {
+        item.opcao = normalizeOption(item.opcao);
+        item.opcao_nome = item.opcao_nome || null;
       }
       if (tipo === 'treino' && item.day) {
         item.day = item.day.toUpperCase();

@@ -40,7 +40,44 @@
     deferredReload: false,
     week: [], pop: null, // UI: últimos 7 dias (gráfico) e item recém-tocado (animação)
     profileName: null, tab: 'hoje',
+    choices: [], options: new Map(), // opção escolhida por dia/refeição (7 dias) e opções do plano por refeição
   };
+
+  /* ---------------- opções por refeição ---------------- */
+  const mealOf = i => i.meal || 'Outros';
+  const optOf = i => (i.opcao == null || String(i.opcao).trim() === '' ? '1' : String(i.opcao));
+  const byOption = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true });
+
+  // Map refeição -> [{ opcao, nome }] em ordem numérica
+  function mealOptions(items) {
+    const map = new Map();
+    for (const i of items) {
+      const m = mealOf(i), o = optOf(i);
+      if (!map.has(m)) map.set(m, []);
+      const list = map.get(m);
+      let e = list.find(x => x.opcao === o);
+      if (!e) list.push(e = { opcao: o, nome: null });
+      if (!e.nome && i.opcao_nome && String(i.opcao_nome).trim()) e.nome = String(i.opcao_nome).trim();
+    }
+    for (const list of map.values()) list.sort((a, b) => byOption(a.opcao, b.opcao));
+    return map;
+  }
+
+  // Opção em vigor: a escolhida no dia; sem registro (ou opção que não existe mais) = '1'
+  function chosenOption(meal, date, choices = state.choices, options = state.options) {
+    const list = options.get(meal) || [];
+    const c = choices.find(r => r.log_date === date && r.meal === meal);
+    const want = c ? String(c.opcao) : '1';
+    if (list.some(x => x.opcao === want)) return want;
+    if (list.some(x => x.opcao === '1')) return '1';
+    return list.length ? list[0].opcao : '1';
+  }
+
+  // Itens do plano que valem para a data (uma opção por refeição)
+  function planFor(date, choices = state.choices, plan = state.dietPlan) {
+    const options = plan === state.dietPlan ? state.options : mealOptions(plan);
+    return plan.filter(i => optOf(i) === chosenOption(mealOf(i), date, choices, options));
+  }
 
   /* ---------------- util UI ---------------- */
   function toast(msg, kind = 'ok', ms = 3000) {
@@ -86,14 +123,16 @@
   /* ---------------- carga de dados ---------------- */
   async function loadAll() {
     state.date = Storage.today();
-    const [dietPlan, dietLog, workoutPlan, sets, allSets, days, settings, metaDiet, metaWorkout, week, profile] = await Promise.all([
+    const [dietPlan, dietLog, workoutPlan, sets, allSets, days, settings, metaDiet, metaWorkout, week, profile, choices] = await Promise.all([
       Storage.getPlan('diet'), Storage.getDietLog(state.date), Storage.getPlan('workout'),
       Storage.getSets(state.date), Storage.getAllSets(), Storage.getWorkoutDays(),
       Storage.getSettings(), Storage.getPlanMeta('diet'), Storage.getPlanMeta('workout'),
       Storage.getDietLogRange(addDays(state.date, -6), state.date), Storage.getProfile(),
+      Storage.getOptionChoices(addDays(state.date, -6), state.date),
     ]);
     Object.assign(state, { dietPlan, dietLog, workoutPlan, sets, allSets, days, settings,
-      meta: { diet: metaDiet, workout: metaWorkout }, week, profileName: (profile && profile.display_name) || null });
+      meta: { diet: metaDiet, workout: metaWorkout }, week, profileName: (profile && profile.display_name) || null,
+      choices, options: mealOptions(dietPlan) });
     renderAll();
   }
 
@@ -145,18 +184,21 @@
 
   function renderDieta() {
     const el = $('#dieta-content');
-    const plan = state.dietPlan, log = state.dietLog;
-    if (!plan.length && !log.length) { el.innerHTML = emptyState('dieta'); return; }
+    const all = state.dietPlan, log = state.dietLog;
+    if (!all.length && !log.length) { el.innerHTML = emptyState('dieta'); return; }
 
+    // Só a opção escolhida de cada refeição vale para o dia (itens e total do plano)
+    const plan = planFor(state.date);
     const planT = sum(plan), eaten = sum(log);
     const pop = state.pop; state.pop = null;
-    const planIds = new Set(plan.map(i => i.id));
+    const allIds = new Set(all.map(i => i.id)), planIds = new Set(plan.map(i => i.id));
     const checked = new Map(log.filter(r => r.source === 'plan' && r.plan_item_id).map(r => [r.plan_item_id, r]));
-    // Extras e checks de um plano anterior (mesmo dia) aparecem como avulsos
+    // Extras, checks de um plano anterior e de outra opção (ex.: outro aparelho) aparecem como avulsos
     const loose = log.filter(r => r.source === 'extra' || !planIds.has(r.plan_item_id));
+    const looseBadge = r => (r.source === 'extra' ? 'extra' : allIds.has(r.plan_item_id) ? 'outra opção' : 'plano ant.');
 
     const meals = [];
-    for (const r of [...plan, ...loose]) {
+    for (const r of [...all, ...loose]) {
       const m = r.meal || 'Outros';
       if (!meals.includes(m)) meals.push(m);
     }
@@ -182,9 +224,17 @@
       const extras = loose.filter(r => (r.meal || 'Outros') === meal);
       const mealEaten = sum(log.filter(r => (r.meal || 'Outros') === meal));
       const mealPlan = sum(items);
+      const opts = state.options.get(meal) || [];
+      const cur = chosenOption(meal, state.date);
       html += `<div class="card">
         <div class="group-head"><h2>${esc(meal)}</h2>
           <span class="kcal"><strong>${fmt0.format(mealEaten.kcal)}</strong> de ${fmt0.format(mealPlan.kcal)} kcal</span></div>
+        ${opts.length > 1 ? `<div class="opts" role="radiogroup" aria-label="Opções de ${esc(meal)}" style="--n:${Math.min(opts.length, 4)}">
+          ${opts.map(o => `<button type="button" role="radio" class="opt${o.opcao === cur ? ' on' : ''}" aria-checked="${o.opcao === cur}"
+              data-opt="${esc(o.opcao)}" data-meal="${esc(meal)}" aria-label="Opção ${esc(o.opcao)}${o.nome ? ': ' + esc(o.nome) : ''}">
+            <span class="opt-n">${esc(o.opcao)}</span>${o.nome ? `<span class="opt-name">${esc(o.nome)}</span>` : ''}
+          </button>`).join('')}
+        </div>` : ''}
         ${items.map(i => {
           const on = checked.has(i.id);
           return `<button type="button" class="check-row${on ? ' checked' : ''}${on && i.id === pop ? ' pop' : ''}" data-plan="${esc(i.id)}" aria-pressed="${on}">
@@ -198,7 +248,7 @@
         }).join('')}
         ${extras.map(r => `<div class="extra-row">
             <div class="row-body">
-              <div class="item-top"><span class="item-name"><span class="badge">${r.source === 'extra' ? 'extra' : 'plano ant.'}</span>${esc(r.food)}</span>
+              <div class="item-top"><span class="item-name"><span class="badge">${looseBadge(r)}</span>${esc(r.food)}</span>
                 <span class="item-right">${r.qty_g != null ? fmt1.format(r.qty_g) + ' g' : ''}</span></div>
               <div class="item-sub">${subMacros(r)}</div>
             </div>
@@ -212,6 +262,28 @@
 
   const busy = new Set();
   $('#dieta-content').addEventListener('click', async e => {
+    const optBtn = e.target.closest('[data-opt]');
+    if (optBtn) {
+      const meal = optBtn.dataset.meal, opcao = optBtn.dataset.opt;
+      const key = `opt|${meal}`;
+      if (busy.has(key) || opcao === chosenOption(meal, state.date)) return;
+      // Checks desta refeição (de qualquer opção) são desfeitos ao trocar
+      const mealIds = new Set(state.dietPlan.filter(i => mealOf(i) === meal).map(i => i.id));
+      const checks = state.dietLog.filter(r => r.source === 'plan' && mealIds.has(r.plan_item_id));
+      if (checks.length && !confirm(`Trocar ${meal} para a opção ${opcao}?\n` +
+        `${checks.length === 1 ? 'O item marcado nesta refeição será desmarcado.' : `Os ${checks.length} itens marcados nesta refeição serão desmarcados.`}`)) return;
+      busy.add(key);
+      try {
+        const saved = await Storage.setOptionChoice(state.date, meal, opcao, checks);
+        state.choices = state.choices.filter(r => !(r.log_date === state.date && r.meal === meal)).concat(saved);
+        state.dietLog = state.dietLog.filter(r => !checks.includes(r));
+        renderDieta();
+        renderHoje();
+        if (checks.length) toast(`Opção ${opcao} em ${meal}. ${checks.length} ${checks.length === 1 ? 'item desmarcado' : 'itens desmarcados'}.`);
+      } catch (err) { console.error(err); toast('Não foi possível trocar a opção.', 'error'); loadAll(); }
+      finally { busy.delete(key); }
+      return;
+    }
     const row = e.target.closest('[data-plan]');
     if (row) {
       const id = row.dataset.plan;
@@ -602,7 +674,7 @@
     for (let i = 6; i >= 0; i--) {
       const date = addDays(state.date, -i);
       const rows = date === state.date ? state.dietLog : state.week.filter(r => r.log_date === date);
-      out.push({ date, kcal: rows.length ? sum(rows).kcal : null });
+      out.push({ date, kcal: rows.length ? sum(rows).kcal : null, plan: sum(planFor(date)).kcal });
     }
     return out;
   }
@@ -620,7 +692,7 @@
   }
 
   function hojeDiet() {
-    const planT = sum(state.dietPlan), eaten = sum(state.dietLog);
+    const planT = sum(planFor(state.date)), eaten = sum(state.dietLog);
     const k = diff(eaten.kcal, planT.kcal, 'kcal', 'kcal');
     return `<section class="today-diet" aria-label="Dieta de hoje">
       <div class="ring" role="img" aria-label="${fmt0.format(eaten.kcal)} de ${fmt0.format(planT.kcal)} kcal consumidas. ${esc(k.text)}">
@@ -694,11 +766,14 @@
   // Barras de kcal por dia + linha do plano. Série única: sem legenda (o título diz o que é).
   const dayLabel = d => d === state.date ? 'Hoje' : cap(fmtWeekday.format(parseDate(d)).replace('.', ''));
   function hojeChart(series) {
-    const plan = sum(state.dietPlan).kcal;
+    // Plano por dia (cada dia usa a opção escolhida nele); sem plano importado = 0
+    const plan = state.dietPlan.length ? series[series.length - 1].plan : 0;
+    const plans = series.map(p => (state.dietPlan.length ? p.plan : 0));
+    const varies = plans.some(v => v !== plans[0]);
     // T reserva uma faixa acima da grade para o balão, que nunca cobre as barras
     const W = 340, H = 200, L = 38, R = 6, T = 46, B = 26;
     const pw = W - L - R, ph = H - T - B;
-    const top = Math.max(plan, ...series.map(p => p.kcal || 0)) * 1.08 || 1000;
+    const top = Math.max(...plans, ...series.map(p => p.kcal || 0)) * 1.08 || 1000;
     const step = top > 4000 ? 2000 : top > 2000 ? 1000 : 500;
     const yMax = Math.ceil(top / step) * step;
     const y = v => T + ph - (v / yMax) * ph;
@@ -726,15 +801,20 @@
     return `<section class="card" aria-labelledby="chart-title">
       <div class="chart-head">
         <h2 id="chart-title">Calorias nos últimos 7 dias</h2>
-        <p class="card-sub">${plan ? `A linha marca o plano de ${fmt0.format(plan)} kcal.` : 'Sem plano de dieta importado.'}</p>
+        <p class="card-sub">${!plan ? 'Sem plano de dieta importado.' : varies
+          ? `A linha marca o plano de cada dia, conforme a opção escolhida (hoje ${fmt0.format(plan)} kcal).`
+          : `A linha marca o plano de ${fmt0.format(plan)} kcal.`}</p>
       </div>
       <div class="chart-wrap">
         <svg class="chart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Calorias por dia">
           ${ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>
             <text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt0.format(v)}</text>`).join('')}
           ${bars}
-          ${plan ? `<line class="plan" x1="${L}" x2="${W - R}" y1="${y(plan)}" y2="${y(plan)}"/>
+          ${plan && !varies ? `<line class="plan" x1="${L}" x2="${W - R}" y1="${y(plan)}" y2="${y(plan)}"/>
             <text class="plan-label" x="${L + 4}" y="${y(plan) - 6}">Plano</text>` : ''}
+          ${plan && varies ? `<path class="plan" fill="none" d="${plans.map((v, i) =>
+              `${i ? 'L' : 'M'}${L + slot * i},${y(v)}H${L + slot * (i + 1)}`).join('')}"/>
+            <text class="plan-label" x="${L + 4}" y="${y(plans[0]) - 6}">Plano</text>` : ''}
         </svg>
         <div class="tip" id="chart-tip" hidden></div>
       </div>
@@ -744,7 +824,7 @@
           <thead><tr><th>Dia</th><th>kcal</th><th>Diferença do plano</th></tr></thead>
           <tbody>${series.map(p => `<tr><td>${dayLabel(p.date)} ${dm(p.date)}</td>
             <td>${p.kcal === null ? '–' : fmt0.format(p.kcal)}</td>
-            <td>${p.kcal === null || !plan ? '–' : (p.kcal >= plan ? '+' : '−') + fmt0.format(Math.abs(p.kcal - plan))}</td></tr>`).join('')}</tbody>
+            <td>${p.kcal === null || !p.plan || !state.dietPlan.length ? '–' : (p.kcal >= p.plan ? '+' : '−') + fmt0.format(Math.abs(p.kcal - p.plan))}</td></tr>`).join('')}</tbody>
         </table>
       </details>
     </section>`;
@@ -837,7 +917,8 @@
       const meta = state.meta[kind];
       if (!plan.length) { el.textContent = 'Nenhum plano importado.'; el.className = 'status'; continue; }
       const resumo = kind === 'diet'
-        ? `${new Set(plan.map(i => i.meal)).size} refeições, ${plan.length} alimentos`
+        ? `${new Set(plan.map(i => i.meal)).size} refeições, ${plan.length} alimentos` +
+          ((n => (n ? `, ${n} com opções` : ''))([...state.options.values()].filter(l => l.length > 1).length))
         : `${new Set(plan.map(i => i.day)).size} dias, ${plan.length} exercícios`;
       el.innerHTML = `${icon('check')}${esc(resumo)}` +
         (meta ? `<small>${esc(meta.file || '')}, importado em ${esc(fmtDateTime.format(new Date(meta.imported_at)))}</small>` : '');
@@ -1000,20 +1081,30 @@
         ${data.linked || data.name ? '' : '<p>Sua conta ainda não tem um parceiro.</p>'}</div>`;
       return;
     }
+    // Refeição (ordem de sort) -> opções (ordem numérica) -> alimentos (ordem de sort)
     const meals = [];
     for (const it of data.items) {
-      const m = it.meal || 'Outros';
+      const m = mealOf(it), o = optOf(it);
       let g = meals.find(x => x.meal === m);
-      if (!g) meals.push(g = { meal: m, items: [] });
-      g.items.push(it);
+      if (!g) meals.push(g = { meal: m, opts: [] });
+      let op = g.opts.find(x => x.opcao === o);
+      if (!op) g.opts.push(op = { opcao: o, nome: null, items: [] });
+      if (!op.nome && it.opcao_nome) op.nome = String(it.opcao_nome).trim() || null;
+      op.items.push(it);
     }
-    el.innerHTML = meals.map(g => `<section class="card" aria-label="${esc(g.meal)}">
-        <div class="group-head"><h2>${esc(g.meal)}</h2></div>
-        <ul class="p-list">${g.items.map(it => `<li><div class="item-top">
+    const list = items => `<ul class="p-list">${items.map(it => `<li><div class="item-top">
           <span class="item-name">${esc(it.food)}</span>
           <span class="item-right">${it.qty_g != null && it.qty_g !== '' ? `${fmt1.format(Number(it.qty_g))} g` : ''}</span>
-        </div></li>`).join('')}</ul>
-      </section>`).join('');
+        </div></li>`).join('')}</ul>`;
+    el.innerHTML = meals.map(g => {
+      g.opts.sort((a, b) => byOption(a.opcao, b.opcao));
+      // Cabeçalho de opção quando a refeição tem mais de uma (ou a única tem nome)
+      const head = g.opts.length > 1 || g.opts[0].nome;
+      return `<section class="card" aria-label="${esc(g.meal)}">
+        <div class="group-head"><h2>${esc(g.meal)}</h2></div>
+        ${g.opts.map(op => (head ? `<h3 class="p-opt">Opção ${esc(op.opcao)}${op.nome ? ` · ${esc(op.nome)}` : ''}</h3>` : '') + list(op.items)).join('')}
+      </section>`;
+    }).join('');
   }
 
   async function openPartner() {
@@ -1105,16 +1196,19 @@
   /* ---------- Resumo da semana ---------- */
   async function buildSummary() {
     const to = state.date, from = addDays(to, -6);
-    const [log, allSets, days, plan, settings] = await Promise.all([
+    const [log, allSets, days, plan, settings, choices] = await Promise.all([
       Storage.getDietLogRange(from, to), Storage.getAllSets(), Storage.getWorkoutDays(),
-      Storage.getPlan('diet'), Storage.getSettings(),
+      Storage.getPlan('diet'), Storage.getSettings(), Storage.getOptionChoices(from, to),
     ]);
     const L = [`WorkDotOut · Resumo da semana (${dm(from)} a ${dm(to)})`, '', 'DIETA'];
 
     const logDays = new Set(log.map(r => r.log_date));
     if (!logDays.size) L.push('• Nenhum registro de dieta na semana.');
     else {
-      const total = sum(log), planT = sum(plan), n = logDays.size;
+      const total = sum(log), n = logDays.size;
+      // Plano médio dos dias com registro (cada dia com a opção escolhida nele)
+      const planT = sum([...logDays].flatMap(d => planFor(d, choices, plan)));
+      for (const k in planT) planT[k] /= n;
       L.push(`• Dias com registro: ${n} de 7`);
       for (const [key, label, unit] of MACROS) {
         const avg = total[key] / n;

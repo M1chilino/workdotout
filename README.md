@@ -42,7 +42,10 @@ continuam com os arquivos antigos.
 
 ## CSV
 
-- Dieta: `refeicao,alimento,quantidade_g,kcal,proteina_g,carbo_g,gordura_g,fibra_g`
+- Dieta: `refeicao,opcao,opcao_nome,alimento,quantidade_g,kcal,proteina_g,carbo_g,gordura_g,fibra_g`
+  (`opcao` e `opcao_nome` são opcionais; sem elas, tudo é a opção 1). Refeições com mais de uma
+  opção mostram botões na aba Dieta; a escolha do dia fica em `diet_option_choice` e só a opção
+  escolhida entra no total do plano (sem escolha = opção 1).
 - Treino: `dia,exercicio,series,repeticoes,descanso_s,observacao` (dia = A, B, C ou D)
 - Separador `,` ou `;`; decimal com vírgula ou ponto. Cada importação substitui o plano; o histórico fica.
 
