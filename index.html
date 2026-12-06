@@ -38,11 +38,17 @@
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6M9.5 13.5 12 11l2.5 2.5"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6"/><path d="M18.5 14.3A6.5 6.5 0 0 1 21.5 20"/></symbol>
   </svg>
 
   <header class="topbar">
     <h1 id="title">Hoje</h1>
-    <span id="sync-dot" class="sync-dot" role="img" aria-label="Sincronização"></span>
+    <div class="topbar-actions">
+      <button type="button" class="pill-btn" id="btn-parceiro" hidden>
+        <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg>Parceiro
+      </button>
+      <span id="sync-dot" class="sync-dot" role="img" aria-label="Sincronização"></span>
+    </div>
   </header>
 
   <main>
@@ -168,6 +174,20 @@
         </div>
         <button type="submit" class="btn btn-primary">Adicionar</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Dieta do parceiro (somente leitura) -->
+  <div id="partner" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="partner-title">
+    <div class="sheet-panel">
+      <div class="sheet-head partner-head">
+        <button type="button" class="icon-btn" data-close-partner aria-label="Voltar"><svg class="ic"><use href="#i-chev-l"/></svg></button>
+        <div class="partner-titles">
+          <h2 id="partner-title">Dieta do parceiro</h2>
+          <p class="partner-meta" id="partner-meta" aria-live="polite"></p>
+        </div>
+      </div>
+      <div id="partner-content"></div>
     </div>
   </div>
 

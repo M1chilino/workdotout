@@ -417,6 +417,7 @@ const Storage = (() => {
   }
 
   async function wipeLocal() {
+    clearPartnerCache();
     await run(ALL_STORES, 'readwrite', t => { ALL_STORES.forEach(n => t.objectStore(n).clear()); });
   }
 
@@ -459,8 +460,72 @@ const Storage = (() => {
     return res;
   }
 
+  /* ---------------- Perfil (nome de exibição) ---------------- */
+  const getProfile = () => kvGet('profile');
+
+  // Lê o display_name da conta e guarda no KV (fica disponível offline).
+  async function refreshProfile() {
+    const s = await getSession();
+    if (!s || !s.user || !s.user.id) return null;
+    const res = await api(`profiles?select=display_name&user_id=eq.${encodeURIComponent(s.user.id)}`);
+    if (!res.ok) throw new NetError(await errText(res));
+    const [row] = await res.json();
+    const name = row && typeof row.display_name === 'string' ? row.display_name.trim() : '';
+    const owner = await kvGet('owner');
+    if (!owner || owner.user_id !== s.user.id) return null; // conta trocou durante a requisição
+    const prev = await getProfile();
+    const profile = { k: 'profile', display_name: name || null };
+    await kvPut(profile);
+    if (!prev || prev.display_name !== profile.display_name) emit('profile', profile);
+    return profile;
+  }
+
+  /* ---------------- Parceiro (somente leitura) ----------------
+   * Os dados do parceiro NUNCA entram no IndexedDB nem nas tabelas do usuário:
+   * o último resultado fica só no localStorage, ligado à conta, e é apagado ao sair. */
+  const PARTNER_KEY = 'wdo_partner_diet';
+
+  function clearPartnerCache() {
+    try { localStorage.removeItem(PARTNER_KEY); } catch (_) {}
+  }
+
+  async function getPartnerCached() {
+    let c = null;
+    try { c = JSON.parse(localStorage.getItem(PARTNER_KEY) || 'null'); } catch (_) {}
+    const owner = await kvGet('owner');
+    if (!c || !owner || c.owner !== owner.user_id || !Array.isArray(c.items)) return null;
+    return c;
+  }
+
+  async function fetchPartnerDiet() {
+    const s = await getSession();
+    if (!s || !s.user || !s.user.id) throw new AuthError('Sem sessão.');
+    if (!navigator.onLine) throw new NetError('Sem conexão.');
+    const [pr, dr] = await Promise.all([
+      api(`profiles?select=display_name&user_id=neq.${encodeURIComponent(s.user.id)}&limit=1`),
+      api('rpc/get_partner_diet', { method: 'POST', body: '{}' }),
+    ]);
+    if (!pr.ok) throw new Error(await errText(pr));
+    if (!dr.ok) throw new Error(await errText(dr));
+    const [profile] = await pr.json();
+    const rows = await dr.json();
+    const list = Array.isArray(rows) ? rows : [];
+    // Só os campos exibidos: nada de kcal/macros, mesmo que o servidor mande
+    const items = list
+      .map(r => ({ meal: r.meal ?? null, food: r.food ?? '', qty_g: r.qty_g ?? null, sort: r.sort ?? 0 }))
+      .sort(bySort);
+    const name = (profile && profile.display_name && String(profile.display_name).trim())
+      || (list[0] && list[0].partner_name && String(list[0].partner_name).trim()) || null;
+    const data = { owner: s.user.id, name, linked: !!(profile || list.length), items, fetched_at: Date.now() };
+    const owner = await kvGet('owner');
+    if (owner && owner.user_id === s.user.id) {
+      try { localStorage.setItem(PARTNER_KEY, JSON.stringify(data)); } catch (_) {}
+    }
+    return data;
+  }
+
   /* ---------------- Sincronização ---------------- */
-  const status = { state: 'idle', pending: 0, lastSync: null, error: null, rejected: 0 };
+  const status ={ state: 'idle', pending: 0, lastSync: null, error: null, rejected: 0 };
   const rejectOp = (...args) => { console.warn('Sync: recusado pelo servidor', ...args); status.rejected++; };
   const setStatus = patch => { Object.assign(status, patch); emit('status', { ...status }); };
   const pendingCount = () => run([OUTBOX], 'readonly', t => result(t.objectStore(OUTBOX).count()));
@@ -590,7 +655,12 @@ const Storage = (() => {
       setStatus({ state: 'syncing', error: null });
       try {
         await flush();
-        if (wantPull) { await pull(); lastPull = Date.now(); }
+        if (wantPull) {
+          // Perfil é opcional: uma falha aqui não interrompe a sincronização
+          await refreshProfile().catch(err => console.warn('Perfil:', err));
+          await pull();
+          lastPull = Date.now();
+        }
         setStatus({ state: 'ok', lastSync: Date.now(), pending: await pendingCount() });
       } catch (err) {
         console.warn('Sync:', err);
@@ -631,5 +701,8 @@ const Storage = (() => {
     getSettings, setWeeklyGoal, exportBackup, importBackup,
     // conta / sync
     getSession, login, logout, sync, getStatus: () => ({ ...status }), pendingCount,
+    // perfil / parceiro
+    getProfile, getPartnerCached, fetchPartnerDiet,
+    isNetError: err => err instanceof NetError, isAuthError: err => err instanceof AuthError,
   };
 })();

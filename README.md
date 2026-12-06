@@ -51,3 +51,8 @@ continuam com os arquivos antigos.
 A URL e a chave **publicável** estão em `storage.js`. A chave publicável é feita para ficar no
 navegador; os dados são protegidos pelo RLS (`user_id = auth.uid()`). Contas são criadas pelo
 painel do Supabase (o app não tem cadastro).
+
+- **Nome**: `profiles.display_name` da conta, lido a cada sincronização e guardado no aparelho.
+- **Parceiro**: `rpc('get_partner_diet')` + `profiles` (o RLS só devolve o parceiro). Tela somente
+  leitura (refeição, alimento e g). O último resultado fica no `localStorage`, fora do IndexedDB do
+  plano, e é apagado ao sair da conta.

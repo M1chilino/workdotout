@@ -1,5 +1,5 @@
 // Aumente a versão a cada deploy para que os aparelhos baixem os arquivos novos.
-const CACHE = 'workdotout-v4';
+const CACHE = 'workdotout-v5';
 const ASSETS = [
   './',
   './index.html',

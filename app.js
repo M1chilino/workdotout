@@ -39,6 +39,7 @@
     sheetMeal: null, selFood: null, foods: null,
     deferredReload: false,
     week: [], pop: null, // UI: últimos 7 dias (gráfico) e item recém-tocado (animação)
+    profileName: null, tab: 'hoje',
   };
 
   /* ---------------- util UI ---------------- */
@@ -70,6 +71,8 @@
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     $('#title').textContent = TITLES[name];
+    state.tab = name;
+    updatePartnerButton();
     if (name === 'hoje') renderHoje();
     window.scrollTo(0, 0);
     try { localStorage.setItem('aba', name); } catch (_) {}
@@ -83,14 +86,14 @@
   /* ---------------- carga de dados ---------------- */
   async function loadAll() {
     state.date = Storage.today();
-    const [dietPlan, dietLog, workoutPlan, sets, allSets, days, settings, metaDiet, metaWorkout, week] = await Promise.all([
+    const [dietPlan, dietLog, workoutPlan, sets, allSets, days, settings, metaDiet, metaWorkout, week, profile] = await Promise.all([
       Storage.getPlan('diet'), Storage.getDietLog(state.date), Storage.getPlan('workout'),
       Storage.getSets(state.date), Storage.getAllSets(), Storage.getWorkoutDays(),
       Storage.getSettings(), Storage.getPlanMeta('diet'), Storage.getPlanMeta('workout'),
-      Storage.getDietLogRange(addDays(state.date, -6), state.date),
+      Storage.getDietLogRange(addDays(state.date, -6), state.date), Storage.getProfile(),
     ]);
     Object.assign(state, { dietPlan, dietLog, workoutPlan, sets, allSets, days, settings,
-      meta: { diet: metaDiet, workout: metaWorkout }, week });
+      meta: { diet: metaDiet, workout: metaWorkout }, week, profileName: (profile && profile.display_name) || null });
     renderAll();
   }
 
@@ -755,7 +758,7 @@
     const greet = h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite';
     const streak = streakWeeks();
     let html = `<header class="hello">
-      <div><h2 class="hello-title">${greet}</h2><p class="hello-date">${esc(cap(fmtLong.format(parseDate(state.date))))}</p></div>
+      <div><h2 class="hello-title" id="hello-title">${greet}${state.profileName ? `, ${esc(state.profileName)}` : ''}</h2><p class="hello-date">${esc(cap(fmtLong.format(parseDate(state.date))))}</p></div>
       <div class="streak${streak ? ' on' : ''}" id="hoje-streak">${icon('flame')}<span>${streak
         ? `<b>${streak}</b> ${streak === 1 ? 'semana' : 'semanas'} na meta` : 'Sem sequência ainda'}</span></div>
     </header>`;
@@ -902,6 +905,7 @@
       return;
     }
     el.innerHTML = `<h2>Conta</h2>
+      ${state.profileName ? `<p class="account-name" id="account-name">${esc(state.profileName)}</p>` : ''}
       <div class="account-line"><span class="small">${esc(session.user && session.user.email)}</span>
         <span class="small muted" id="sync-text">${esc(statusText(s))}</span></div>
       ${s.state === 'error' && s.error ? `<p class="err small">${esc(s.error)}</p>` : ''}
@@ -953,12 +957,116 @@
   });
   $('#login-skip').addEventListener('click', () => { $('#login').hidden = true; });
 
+  /* ---------- Parceiro (somente leitura) ---------- */
+  // Mostra apenas refeição, alimento e quantidade. Os dados vêm de Storage.fetchPartnerDiet
+  // (cache próprio no localStorage) e nunca passam pelo state do plano.
+  const partner = { open: false, req: 0 };
+
+  function updatePartnerButton() {
+    $('#btn-parceiro').hidden = !(state.tab === 'dieta' && session && session.user);
+  }
+
+  const partnerTitle = data => (data && data.name ? `Dieta da ${data.name}` : 'Dieta do parceiro');
+
+  function updatedText(ts) {
+    const d = new Date(ts);
+    const time = fmtTime.format(d);
+    return Storage.isoDate(d) === Storage.today() ? `Atualizado em ${time}` : `Atualizado em ${dm(Storage.isoDate(d))} às ${time}`;
+  }
+
+  // phase: loading | refreshing | ok | offline | error
+  function renderPartner(data, phase) {
+    $('#partner-title').textContent = partnerTitle(data);
+    const meta = $('#partner-meta'), el = $('#partner-content');
+    const note = phase === 'refreshing' ? 'Atualizando…'
+      : phase === 'offline' ? 'Sem conexão, mostrando a última versão'
+      : phase === 'error' ? 'Não foi possível atualizar' : '';
+    meta.innerHTML = [data ? esc(updatedText(data.fetched_at)) : '',
+      note ? `<span class="${phase === 'offline' || phase === 'error' ? 'warn' : ''}">${esc(note)}</span>` : '']
+      .filter(Boolean).join(' · ');
+
+    if (!data) {
+      el.innerHTML = phase === 'loading' || phase === 'refreshing'
+        ? '<p class="muted center" style="padding:32px 0">Carregando…</p>'
+        : `<div class="empty"><div class="empty-art">${icon('users')}</div>
+            <h2>${phase === 'offline' ? 'Sem conexão' : 'Não foi possível carregar'}</h2>
+            <p>${phase === 'offline' ? 'Conecte-se à internet uma vez para ver a dieta do parceiro. Depois ela fica salva para uso offline.'
+              : 'Tente de novo em instantes.'}</p></div>`;
+      return;
+    }
+    if (!data.items.length) {
+      el.innerHTML = `<div class="empty"><div class="empty-art">${icon('users')}</div>
+        <h2>${data.name ? `${esc(data.name)} ainda não importou a dieta` : data.linked ? 'O parceiro ainda não importou a dieta' : 'Nenhum parceiro vinculado'}</h2>
+        ${data.linked || data.name ? '' : '<p>Sua conta ainda não tem um parceiro.</p>'}</div>`;
+      return;
+    }
+    const meals = [];
+    for (const it of data.items) {
+      const m = it.meal || 'Outros';
+      let g = meals.find(x => x.meal === m);
+      if (!g) meals.push(g = { meal: m, items: [] });
+      g.items.push(it);
+    }
+    el.innerHTML = meals.map(g => `<section class="card" aria-label="${esc(g.meal)}">
+        <div class="group-head"><h2>${esc(g.meal)}</h2></div>
+        <ul class="p-list">${g.items.map(it => `<li><div class="item-top">
+          <span class="item-name">${esc(it.food)}</span>
+          <span class="item-right">${it.qty_g != null && it.qty_g !== '' ? `${fmt1.format(Number(it.qty_g))} g` : ''}</span>
+        </div></li>`).join('')}</ul>
+      </section>`).join('');
+  }
+
+  async function openPartner() {
+    const req = ++partner.req;
+    partner.open = true;
+    clearPartnerView();
+    $('#partner').hidden = false;
+    document.body.style.overflow = 'hidden';
+    const cached = await Storage.getPartnerCached();
+    if (req !== partner.req) return;
+    renderPartner(cached, cached ? 'refreshing' : 'loading');
+    try {
+      const fresh = await Storage.fetchPartnerDiet();
+      if (req === partner.req && partner.open) renderPartner(fresh, 'ok');
+    } catch (err) {
+      console.warn('Parceiro:', err);
+      if (req === partner.req && partner.open) renderPartner(cached, Storage.isNetError(err) ? 'offline' : 'error');
+    }
+  }
+
+  // Nada da abertura anterior (ou de outra conta) fica na tela
+  function clearPartnerView() {
+    $('#partner-title').textContent = partnerTitle(null);
+    $('#partner-meta').textContent = '';
+    $('#partner-content').innerHTML = '';
+  }
+
+  function closePartner() {
+    partner.open = false;
+    partner.req++;
+    clearPartnerView();
+    $('#partner').hidden = true;
+    document.body.style.overflow = '';
+    const b = $('#btn-parceiro');
+    if (!b.hidden) b.focus();
+  }
+
+  $('#btn-parceiro').addEventListener('click', openPartner);
+  $('#partner').addEventListener('click', e => { if (e.target.closest('[data-close-partner]')) closePartner(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && partner.open) closePartner(); });
+
   Storage.on(async (type, detail) => {
     if (type === 'status') { syncStatus = detail; renderAccount(); }
     if (type === 'data') reloadSoon();
+    if (type === 'profile') {
+      state.profileName = (detail && detail.display_name) || null;
+      renderHoje();
+      renderAccount();
+    }
     if (type === 'auth') {
       session = detail;
-      if (!detail) { showLogin(false); }
+      updatePartnerButton();
+      if (!detail) { if (partner.open) closePartner(); showLogin(false); }
       else if (detail.expired) { renderAccount(); showLogin(true); }
       else renderAccount();
     }
